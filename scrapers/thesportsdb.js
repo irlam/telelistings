@@ -34,6 +34,30 @@ const path = require('path');
 const BASE_URL = 'https://www.thesportsdb.com/api/v1/json';
 const DEFAULT_TIMEOUT = 15000;
 
+// TheSportsDB's free v1 API allows 30 requests per minute. Keep a single
+// process-wide queue so parallel poster work does not burst past that limit.
+const MIN_API_REQUEST_INTERVAL_MS = 2100;
+let lastApiRequestAt = 0;
+let apiRequestQueue = Promise.resolve();
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function paceApiRequest() {
+  let release;
+  const previous = apiRequestQueue;
+  apiRequestQueue = new Promise((resolve) => { release = resolve; });
+  await previous;
+  try {
+    const waitMs = MIN_API_REQUEST_INTERVAL_MS - (Date.now() - lastApiRequestAt);
+    if (waitMs > 0) await sleep(waitMs);
+    lastApiRequestAt = Date.now();
+  } finally {
+    release();
+  }
+}
+
 // Listing sites often shorten club names, while TheSportsDB's team search is
 // much more reliable with the official name. Keep the mapping conservative so
 // similarly named clubs (Bristol City/Rovers, Sheffield United/Wednesday,
@@ -76,8 +100,7 @@ function getApiKey() {
   return '123';
 }
 
-// Alternative API keys to try if default fails
-const FALLBACK_API_KEYS = ['123', '3', '2', '1'];
+// The configured key is used for every request; the current free v1 key is 123.
 
 // ---------- Logging ----------
 
@@ -189,6 +212,7 @@ function teamArtworkSearchNames(teamName) {
  * @returns {Promise<Object>} API response data
  */
 async function apiRequest(apiKey, endpoint) {
+  await paceApiRequest();
   const url = `${BASE_URL}/${encodeURIComponent(apiKey)}${endpoint}`;
   
   const response = await axios.get(url, {
@@ -231,51 +255,34 @@ function getTeamBadgeUrl(team) {
 
 async function fetchTeamArtwork(teamName) {
   if (!teamName) return { teamName: '', badgeUrl: null };
-  const keysToTry = [...new Set([getApiKey(), ...FALLBACK_API_KEYS])];
-  let lastTransientError = null;
-  let lastAuthError = null;
+  const apiKey = getApiKey();
   for (const searchName of teamArtworkSearchNames(teamName)) {
-    let rejectedKeys = 0;
-    for (const apiKey of keysToTry) {
-      try {
-        const team = await searchTeam(apiKey, searchName);
-        const badgeUrl = getTeamBadgeUrl(team);
-        if (team && badgeUrl) return { teamName: team.strTeam || teamName, badgeUrl };
-        // A successful response has the same catalogue regardless of API key.
-        // Move to the next spelling rather than repeating an empty query.
-        break;
-      } catch (error) {
-        const status = Number(error.response?.status || 0);
-        const invalidKey = status === 401 || status === 403;
-        const transient = error.code === 'ECONNABORTED'
-          || error.code === 'ECONNRESET'
-          || error.code === 'ETIMEDOUT'
-          || status === 429
-          || status >= 500;
-        if (invalidKey) {
-          lastAuthError = error;
-          rejectedKeys += 1;
-          continue;
-        }
-        if (status === 404 || transient) {
-          if (transient) lastTransientError = error;
-          continue;
-        }
-        log(`Team artwork lookup failed for ${teamName}: ${error.message}`);
+    try {
+      const team = await searchTeam(apiKey, searchName);
+      const badgeUrl = getTeamBadgeUrl(team);
+      if (team && badgeUrl) return { teamName: team.strTeam || teamName, badgeUrl };
+    } catch (error) {
+      const status = Number(error.response?.status || 0);
+      const transient = error.code === 'ECONNABORTED'
+        || error.code === 'ECONNRESET'
+        || error.code === 'ETIMEDOUT'
+        || status === 429
+        || status >= 500;
+      if (status === 404) continue;
+      if (status === 401 || status === 403) {
+        log('Team artwork lookup rejected by TheSportsDB for ' + teamName + ' (HTTP ' + status + '); check API access from the hosting server');
         return { teamName, badgeUrl: null };
       }
-    }
-    if (rejectedKeys === keysToTry.length) {
-      log(`Team artwork lookup rejected all configured API keys for ${teamName}: ${lastAuthError?.message || 'HTTP 403/401'}`);
+      if (transient) {
+        log('Team artwork lookup temporarily failed for ' + teamName + ': ' + error.message);
+        return { teamName, badgeUrl: null };
+      }
+      log('Team artwork lookup failed for ' + teamName + ': ' + error.message);
       return { teamName, badgeUrl: null };
     }
   }
-  if (lastTransientError) {
-    log(`Team artwork lookup exhausted retries for ${teamName}: ${lastTransientError.message}`);
-  }
   return { teamName, badgeUrl: null };
 }
-
 /**
  * Get upcoming events for a team.
  * @param {string} apiKey - API key
@@ -348,7 +355,7 @@ async function fetchTSDBFixture({ home, away, date }) {
   log(`Searching for ${home} vs ${away} on ${matchDateStr}`);
   
   // Build list of API keys to try using Set for O(1) deduplication
-  const keysSet = new Set([apiKey, ...FALLBACK_API_KEYS]);
+  const keysSet = new Set([apiKey]);
   const keysToTry = Array.from(keysSet);
   
   for (const tryKey of keysToTry) {
@@ -467,7 +474,7 @@ async function fetchTSDBFixtures({ date, region, leagueId } = {}) {
   log(`Fetching all fixtures for ${matchDateStr}${region ? ` (region: ${region})` : ''}`);
   
   let apiKey = getApiKey();
-  const keysSet = new Set([apiKey, ...FALLBACK_API_KEYS]);
+  const keysSet = new Set([apiKey]);
   const keysToTry = Array.from(keysSet);
   
   // List of popular UK leagues to search
@@ -576,42 +583,18 @@ async function fetchTSDBFixtures({ date, region, leagueId } = {}) {
  */
 async function healthCheck() {
   const startTime = Date.now();
-  
+
   try {
-    const apiKey = getApiKey();
-    // Simple query to test API connectivity - try default key first
-    try {
-      await apiRequest(apiKey, '/searchteams.php?t=Arsenal');
-    } catch (firstErr) {
-      // If default key fails, try fallback keys
-      if (firstErr.response && firstErr.response.status === 404) {
-        // Try other fallback keys
-        for (const fallbackKey of FALLBACK_API_KEYS) {
-          if (fallbackKey !== apiKey) {
-            try {
-              await apiRequest(fallbackKey, '/searchteams.php?t=Arsenal');
-              break; // Success with fallback key
-            } catch (fallbackErr) {
-              continue; // Try next key
-            }
-          }
-        }
-      } else {
-        throw firstErr;
-      }
-    }
-    
+    await apiRequest(getApiKey(), '/searchteams.php?t=Arsenal');
     const latencyMs = Date.now() - startTime;
-    log(`[health] OK in ${latencyMs}ms`);
+    log('[health] OK in ' + latencyMs + 'ms');
     return { ok: true, latencyMs };
-    
   } catch (err) {
     const latencyMs = Date.now() - startTime;
-    log(`[health] FAIL in ${latencyMs}ms: ${err.message}`);
+    log('[health] FAIL in ' + latencyMs + 'ms: ' + err.message);
     return { ok: false, latencyMs, error: err.message };
   }
 }
-
 // ---------- Module Exports ----------
 
 module.exports = {
