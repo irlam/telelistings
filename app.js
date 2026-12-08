@@ -3135,12 +3135,10 @@ app.get('/admin/vps-setup', (req, res) => {
         
         if (result.success) {
           logEl.textContent += '\\n' + result.log;
-          statusEl.innerHTML = '<div class="status-box status-success">✅ Deployment successful!<br><br>' + 
-            'Next steps:<br>' +
-            '1. VPS scrapers are installed at: ' + result.vpsDirectory + '<br>' +
-            '2. Configure environment: Edit .env file on VPS<br>' +
-            '3. Start service: sudo systemctl start vps-scrapers<br>' +
-            '4. Enable auto-start: sudo systemctl enable vps-scrapers</div>';
+          statusEl.innerHTML = '<div class="status-box status-success">✅ Deployment successful!<br><br>' +
+            'Installed at: ' + result.vpsDirectory + '<br>' +
+            'The scraper service has been restarted and verified active.<br>' +
+            'Check the latest source output in VPS Debug.</div>';
         } else {
           logEl.textContent += '\\n' + (result.log || '');
           statusEl.innerHTML = '<div class="status-box status-error">❌ Deployment failed: ' + result.message + '</div>';
@@ -3396,34 +3394,75 @@ app.post('/admin/vps-setup/deploy', async (req, res) => {
     await client.executeCommand(`chmod +x ${vpsConfig.vpsDirectory}/scripts/*.sh`);
     logOutput += 'Scripts are now executable\n\n';
     
-    // Run installation script
-    logOutput += 'Running installation script...\n';
-    const installResult = await client.executeCommand(
-      `cd ${vpsConfig.vpsDirectory} && VPS_DIR=${vpsConfig.vpsDirectory} bash scripts/install-dependencies.sh`,
-      { pty: true }
+    // Reuse an installed service for fast code updates. Run the full OS setup
+    // only on the first deployment.
+    const remoteVpsDirectory = String(vpsConfig.vpsDirectory || '/opt/vps-scrapers');
+    const shellQuote = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
+    const quotedVpsDirectory = shellQuote(remoteVpsDirectory);
+    const sudoPrefix = String(vpsConfig.username || '').toLowerCase() === 'root' ? '' : 'sudo -n ';
+
+    const serviceCheck = await client.executeCommand(
+      'test -f /etc/systemd/system/vps-scrapers.service'
     );
-    
+    let installResult;
+    if (serviceCheck.exitCode === 0) {
+      logOutput += 'Existing service found; refreshing Node.js dependencies...\n';
+      installResult = await client.executeCommand(
+        'cd ' + quotedVpsDirectory + ' && ' + sudoPrefix + 'npm install --prefix ' + quotedVpsDirectory + ' --production',
+        { pty: true }
+      );
+    } else {
+      logOutput += 'Running installation script...\n';
+      installResult = await client.executeCommand(
+        'cd ' + quotedVpsDirectory + ' && VPS_DIR=' + quotedVpsDirectory + ' bash scripts/install-dependencies.sh',
+        { pty: true }
+      );
+    }
+
     logOutput += installResult.stdout;
     if (installResult.stderr) {
       logOutput += '\nStderr:\n' + installResult.stderr;
     }
-    
-    await client.disconnect();
-    
-    if (installResult.exitCode === 0) {
-      res.json({ 
-        success: true, 
-        message: 'Deployment completed successfully',
-        log: logOutput,
-        vpsDirectory: vpsConfig.vpsDirectory
-      });
-    } else {
-      res.json({ 
-        success: false, 
-        message: `Installation script exited with code ${installResult.exitCode}`,
+
+    if (installResult.exitCode !== 0) {
+      await client.disconnect();
+      return res.json({
+        success: false,
+        message: 'VPS dependency installation failed with code ' + installResult.exitCode,
         log: logOutput
       });
     }
+
+    logOutput += '\nRestarting and verifying VPS scraper service...\n';
+    const restartResult = await client.executeCommand(
+      sudoPrefix + 'systemctl daemon-reload && ' +
+      sudoPrefix + 'systemctl enable vps-scrapers && ' +
+      sudoPrefix + 'systemctl restart vps-scrapers && ' +
+      'sleep 2 && ' + sudoPrefix + 'systemctl is-active --quiet vps-scrapers',
+      { pty: true }
+    );
+    logOutput += restartResult.stdout;
+    if (restartResult.stderr) {
+      logOutput += '\nStderr:\n' + restartResult.stderr;
+    }
+
+    await client.disconnect();
+
+    if (restartResult.exitCode === 0) {
+      logOutput += '\nVPS scraper service is active.\n';
+      return res.json({
+        success: true,
+        message: 'Deployment completed and VPS scraper service is active',
+        log: logOutput,
+        vpsDirectory: remoteVpsDirectory
+      });
+    }
+
+    res.json({
+      success: false,
+      message: 'VPS scraper service restart failed with code ' + restartResult.exitCode,
+      log: logOutput
+    });
   } catch (error) {
     // Always ensure we return JSON, never HTML
     logOutput += '\n\nError: ' + error.message + '\n';
