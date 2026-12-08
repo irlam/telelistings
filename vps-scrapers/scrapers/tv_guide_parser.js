@@ -11,7 +11,8 @@ function linesFromText(text) {
 }
 
 function dateKeyFromHeading(line, now = new Date()) {
-  const match = String(line).match(/(?:today|mon|tue|wed|thu|fri|sat|sun)(?:day)?[,]?\s+(?:(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)|([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?)(?:\s+(\d{4}))?/i);
+  const cleanLine = String(line || '').trim().replace(/^\s*(?:live|fixtures)\s+/i, '');
+  const match = cleanLine.match(/^(?:today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|weds|thu|thur|thurs|fri|sat|sun)[,]?\s+(?:(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)|([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?)(?:\s+(\d{4}))?$/i);
   if (!match) return null;
   const day = Number(match[1] || match[4]);
   const month = MONTHS[String(match[2] || match[3]).toLowerCase()];
@@ -19,9 +20,8 @@ function dateKeyFromHeading(line, now = new Date()) {
   let year = Number(match[5]) || now.getUTCFullYear();
   const candidate = Date.UTC(year, month, day, 12);
   if (!match[5] && candidate < now.getTime() - 120 * 86400000) year += 1;
-  return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return String(year) + '-' + String(month + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
 }
-
 function londonTimeToUtc(dateKey, timeText) {
   if (!dateKey || !timeText) return null;
   const time = String(timeText).match(/\b(\d{1,2})[:.](\d{2})(?:\s*(am|pm))?\b/i);
