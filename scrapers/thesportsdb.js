@@ -39,6 +39,10 @@ const DEFAULT_TIMEOUT = 15000;
 const MIN_API_REQUEST_INTERVAL_MS = 2100;
 let lastApiRequestAt = 0;
 let apiRequestQueue = Promise.resolve();
+const WIKIPEDIA_API_URL = 'https://en.wikipedia.org/w/api.php';
+const MIN_WIKIPEDIA_REQUEST_INTERVAL_MS = 250;
+let lastWikipediaRequestAt = 0;
+let wikipediaRequestQueue = Promise.resolve();
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -53,6 +57,20 @@ async function paceApiRequest() {
     const waitMs = MIN_API_REQUEST_INTERVAL_MS - (Date.now() - lastApiRequestAt);
     if (waitMs > 0) await sleep(waitMs);
     lastApiRequestAt = Date.now();
+  } finally {
+    release();
+  }
+}
+
+async function paceWikipediaRequest() {
+  let release;
+  const previous = wikipediaRequestQueue;
+  wikipediaRequestQueue = new Promise((resolve) => { release = resolve; });
+  await previous;
+  try {
+    const waitMs = MIN_WIKIPEDIA_REQUEST_INTERVAL_MS - (Date.now() - lastWikipediaRequestAt);
+    if (waitMs > 0) await sleep(waitMs);
+    lastWikipediaRequestAt = Date.now();
   } finally {
     release();
   }
@@ -73,7 +91,12 @@ const TEAM_ARTWORK_ALIASES = new Map(Object.entries({
   'spurs': 'Tottenham Hotspur',
   'tottenham': 'Tottenham Hotspur',
   'west brom': 'West Bromwich Albion',
-  'wolves': 'Wolverhampton Wanderers'
+  'wolves': 'Wolverhampton Wanderers',
+  'connacht': 'Connacht Rugby',
+  'leinster': 'Leinster Rugby',
+  'munster': 'Munster Rugby',
+  'pau': 'Section Paloise',
+  'sale': 'Sale Sharks'
 }));
 
 // Get API key from environment variable or config
@@ -253,9 +276,93 @@ function getTeamBadgeUrl(team) {
   return team.strBadge || team.strTeamBadge || team.strLogo || null;
 }
 
+function normalizeWikipediaTeamName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .trim()
+    .replace(/\\b(?:a\\.?\\s*f\\.?\\s*c\\.?|f\\.?\\s*c\\.?|r\\.?\\s*f\\.?\\s*c\\.?|c\\.?\\s*f\\.?|s\\.?\\s*c\\.?)\\b/gi, ' ')
+    .replace(/[^a-z0-9\\s]/g, ' ')
+    .replace(/\\s+/g, ' ')
+    .trim();
+}
+
+async function fetchWikipediaTeamBadge(teamName) {
+  const searchNames = teamArtworkSearchNames(teamName);
+  const expectedNames = new Set([
+    canonicalArtworkTeamName(teamName),
+    ...searchNames.map(normalizeWikipediaTeamName)
+  ].map(normalizeWikipediaTeamName).filter(Boolean));
+  if (!expectedNames.size) return null;
+
+  const normalizedInput = normalizeTeamName(teamName);
+  const likelyRugby = /\\brugby\\b/i.test(teamName)
+    || /\\brugby\\b/i.test(searchNames[0] || '')
+    || ['bristol bears', 'connacht', 'leinster', 'munster', 'pau', 'sale'].includes(normalizedInput);
+  const searchTerms = likelyRugby
+    ? ['rugby union club', 'rugby club', 'rugby team']
+    : ['football club', 'football team', 'rugby union club'];
+  const primaryName = searchNames[0] || String(teamName || '').trim();
+  const queries = searchTerms.map((term) => `${primaryName} ${term}`);
+
+  for (const query of queries) {
+    try {
+      await paceWikipediaRequest();
+      const response = await axios.get(WIKIPEDIA_API_URL, {
+        params: {
+          action: 'query',
+          generator: 'search',
+          gsrsearch: query,
+          gsrlimit: 10,
+          prop: 'pageimages',
+          piprop: 'original|name',
+          pilicense: 'any',
+          format: 'json'
+        },
+        timeout: DEFAULT_TIMEOUT,
+        headers: {
+          'User-Agent': 'Telelistings/2.0 (+https://github.com/irlam/telelistings)',
+          'Accept': 'application/json'
+        }
+      });
+
+      const pages = Object.values(response.data?.query?.pages || {});
+      const matches = pages.filter((page) => {
+        if (!page?.original?.source || page.ns !== 0) return false;
+        try {
+          return new URL(page.original.source).hostname === 'upload.wikimedia.org'
+            && expectedNames.has(normalizeWikipediaTeamName(page.title));
+        } catch (_) {
+          return false;
+        }
+      });
+      matches.sort((a, b) => {
+        const score = (title) => /\\b(?:a\\.?\\s*f\\.?\\s*c\\.?|f\\.?\\s*c\\.?|r\\.?\\s*f\\.?\\s*c\\.?|rugby)\\b/i.test(title) ? 1 : 0;
+        return score(b.title) - score(a.title);
+      });
+
+      if (matches[0]) {
+        log('Using Wikipedia badge fallback for ' + teamName + ' (' + matches[0].title + ')');
+        return matches[0].original.source;
+      }
+    } catch (error) {
+      log('Wikipedia badge lookup failed for ' + teamName + ': ' + error.message);
+    }
+  }
+
+  return null;
+}
+
 async function fetchTeamArtwork(teamName) {
   if (!teamName) return { teamName: '', badgeUrl: null };
   const apiKey = getApiKey();
+
+  // TheSportsDB documents the shared free key as limited to Arsenal team
+  // searches. Use Wikipedia's page image data for other teams instead of
+  // retrying lookups that return HTTP 403.
+  if (String(apiKey).trim() === '123' && normalizeTeamName(teamName) !== 'arsenal') {
+    return { teamName, badgeUrl: await fetchWikipediaTeamBadge(teamName) };
+  }
+
   for (const searchName of teamArtworkSearchNames(teamName)) {
     try {
       const team = await searchTeam(apiKey, searchName);
@@ -270,18 +377,18 @@ async function fetchTeamArtwork(teamName) {
         || status >= 500;
       if (status === 404) continue;
       if (status === 401 || status === 403) {
-        log('Team artwork lookup rejected by TheSportsDB for ' + teamName + ' (HTTP ' + status + '); check API access from the hosting server');
-        return { teamName, badgeUrl: null };
+        log('Team artwork lookup rejected by TheSportsDB for ' + teamName + ' (HTTP ' + status + '); using the Wikipedia fallback');
+        break;
       }
       if (transient) {
         log('Team artwork lookup temporarily failed for ' + teamName + ': ' + error.message);
-        return { teamName, badgeUrl: null };
+        break;
       }
       log('Team artwork lookup failed for ' + teamName + ': ' + error.message);
-      return { teamName, badgeUrl: null };
+      break;
     }
   }
-  return { teamName, badgeUrl: null };
+  return { teamName, badgeUrl: await fetchWikipediaTeamBadge(teamName) };
 }
 /**
  * Get upcoming events for a team.
