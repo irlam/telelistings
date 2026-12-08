@@ -1,15 +1,13 @@
 'use strict';
 
 const puppeteer = require('puppeteer');
-const { parseTvGuideText } = require('./tv_guide_parser');
+const { linesFromText, dateKeyFromHeading, londonTimeToUtc } = require('./tv_guide_parser');
 
 const BASE_URL = 'https://www.premiersports.com';
+// Use the actual fixture schedule, not the channel TV guide. TV-guide slots
+// begin before kick-off and were being mistaken for match start times.
 const PAGE_URLS = [
-  `${BASE_URL}/gb/tv-guide`,
-  `${BASE_URL}/tv-guide`,
-  `${BASE_URL}/gb/upcoming-fixtures`,
-  `${BASE_URL}/ie`,
-  'https://premiersportsireland.com/'
+  `${BASE_URL}/gb/upcoming-fixtures`
 ];
 const DEFAULT_TIMEOUT = 45000;
 let browser;
@@ -44,13 +42,60 @@ async function fetchPageText() {
       await page.close();
     }
   }
-  throw lastError || new Error('Premier Sports TV guide did not return usable content');
+  throw lastError || new Error('Premier Sports upcoming fixtures page did not return usable content');
+}
+
+const FOOTBALL_COMPETITION_PATTERN = /\\b(?:LALIGA|LALIGA HYPERMOTION|PREMIER SPORTS CUP|SCOTTISH PREMIERSHIP|SCOTTISH CUP|SPFL|COPPA ITALIA|COPA DEL REY|ARGENTINE PRIMERA|GERMAN CUP|BRASILEIRO(?: SERIE A)?|INTERNATIONAL FOOTBALL)\\b/i;
+
+function isFixtureTeamName(value) {
+  const name = String(value || '').trim();
+  return name.length >= 2
+    && name.length <= 70
+    && !/\\b(?:live|fixtures|results|watch|subscribe|sign in|on now)\\b/i.test(name)
+    && !/\\d{1,2}[:.]\\d{2}/.test(name)
+    && !dateKeyFromHeading(name);
+}
+
+function parseUpcomingFixtures(text, options = {}) {
+  const lines = linesFromText(text);
+  const requestedDate = String(options.date || '').slice(0, 10);
+  const fixtures = [];
+  let dateKey = requestedDate || null;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const headingDate = dateKeyFromHeading(lines[index]);
+    if (headingDate) {
+      dateKey = headingDate;
+      continue;
+    }
+
+    if (!dateKey || !/^\\d{1,2}[:.]\\d{2}\\s*(?:am|pm)$/i.test(lines[index] || '')) continue;
+    if (requestedDate && dateKey !== requestedDate) continue;
+
+    const competition = lines[index - 2] || '';
+    const homeTeam = lines[index - 1] || '';
+    const awayTeam = lines[index + 1] || '';
+    if (!FOOTBALL_COMPETITION_PATTERN.test(competition)) continue;
+    if (!isFixtureTeamName(homeTeam) || !isFixtureTeamName(awayTeam)) continue;
+
+    const kickoffUtc = londonTimeToUtc(dateKey, lines[index]);
+    if (!kickoffUtc) continue;
+    fixtures.push({
+      homeTeam,
+      awayTeam,
+      kickoffUtc,
+      competition,
+      channels: ['Premier Sports 1'],
+      programmeType: 'live'
+    });
+  }
+  return fixtures;
 }
 
 async function scrape(params = {}) {
   log('Fetching official Premier Sports listings');
   const { text, url } = await fetchPageText();
-  let fixtures = parseTvGuideText(text, { date: params.date, defaultLive: false, defaultChannel: 'Premier Sports 1' });
+  let fixtures = parseUpcomingFixtures(text, { date: params.date });
   if (params.teamName) {
     const needle = params.teamName.toLowerCase();
     fixtures = fixtures.filter((fixture) => `${fixture.homeTeam} ${fixture.awayTeam}`.toLowerCase().includes(needle));
@@ -63,12 +108,12 @@ async function healthCheck() {
   const started = Date.now();
   try {
     const { text, url } = await fetchPageText();
-    const fixtures = parseTvGuideText(text, { defaultLive: false, defaultChannel: 'Premier Sports 1' });
+    const fixtures = parseUpcomingFixtures(text);
     return {
       ok: text.length > 500,
       latencyMs: Date.now() - started,
       fixtures: fixtures.length,
-      title: 'Official Premier Sports TV guide',
+      title: 'Official Premier Sports fixture schedule',
       url
     };
   } catch (error) {
@@ -76,4 +121,4 @@ async function healthCheck() {
   }
 }
 
-module.exports = { scrape, healthCheck, fetchPageText, PAGE_URLS, BASE_URL };
+module.exports = { scrape, healthCheck, fetchPageText, parseUpcomingFixtures, PAGE_URLS, BASE_URL };
