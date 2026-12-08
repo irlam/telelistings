@@ -45,14 +45,14 @@ async function fetchPageText() {
   throw lastError || new Error('Premier Sports upcoming fixtures page did not return usable content');
 }
 
-const FOOTBALL_COMPETITION_PATTERN = /\\b(?:LALIGA|LALIGA HYPERMOTION|PREMIER SPORTS CUP|SCOTTISH PREMIERSHIP|SCOTTISH CUP|SPFL|COPPA ITALIA|COPA DEL REY|ARGENTINE PRIMERA|GERMAN CUP|BRASILEIRO(?: SERIE A)?|INTERNATIONAL FOOTBALL)\\b/i;
+const FOOTBALL_COMPETITION_PATTERN = /\b(?:LALIGA|LA\s+LIGA|LALIGA HYPERMOTION|PREMIER SPORTS CUP|SCOTTISH PREMIERSHIP|SCOTTISH CUP|SPFL|COPPA ITALIA|COPA DEL REY|ARGENTINE PRIMERA|GERMAN CUP|BRASILEIRO(?: SERIE A)?|INTERNATIONAL FOOTBALL)\b/i;
 
 function isFixtureTeamName(value) {
   const name = String(value || '').trim();
   return name.length >= 2
     && name.length <= 70
-    && !/\\b(?:live|fixtures|results|watch|subscribe|sign in|on now)\\b/i.test(name)
-    && !/\\d{1,2}[:.]\\d{2}/.test(name)
+    && !/\b(?:live|fixtures|results|watch|subscribe|sign in|on now)\b/i.test(name)
+    && !/\d{1,2}[:.]\d{2}/.test(name)
     && !dateKeyFromHeading(name);
 }
 
@@ -69,7 +69,7 @@ function parseUpcomingFixtures(text, options = {}) {
       continue;
     }
 
-    if (!dateKey || !/^\\d{1,2}[:.]\\d{2}\\s*(?:am|pm)$/i.test(lines[index] || '')) continue;
+    if (!dateKey || !/^(?:[01]?\d|2[0-3])[:.]\d{2}(?:\s*(?:am|pm))?$/i.test(lines[index] || '')) continue;
     if (requestedDate && dateKey !== requestedDate) continue;
 
     const competition = lines[index - 2] || '';
