@@ -3389,6 +3389,15 @@ app.post('/admin/vps-setup/deploy', async (req, res) => {
     }
     logOutput += '\n';
     
+    if (uploadResult.failed > 0) {
+      await client.disconnect();
+      return res.json({
+        success: false,
+        message: 'Could not upload ' + uploadResult.failed + ' file(s). The SSH user needs write access to ' + vpsConfig.vpsDirectory + '.',
+        log: logOutput
+      });
+    }
+
     // Make scripts executable
     logOutput += 'Making scripts executable...\n';
     await client.executeCommand(`chmod +x ${vpsConfig.vpsDirectory}/scripts/*.sh`);
