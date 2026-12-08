@@ -233,7 +233,9 @@ async function fetchTeamArtwork(teamName) {
   if (!teamName) return { teamName: '', badgeUrl: null };
   const keysToTry = [...new Set([getApiKey(), ...FALLBACK_API_KEYS])];
   let lastTransientError = null;
+  let lastAuthError = null;
   for (const searchName of teamArtworkSearchNames(teamName)) {
+    let rejectedKeys = 0;
     for (const apiKey of keysToTry) {
       try {
         const team = await searchTeam(apiKey, searchName);
@@ -244,11 +246,17 @@ async function fetchTeamArtwork(teamName) {
         break;
       } catch (error) {
         const status = Number(error.response?.status || 0);
+        const invalidKey = status === 401 || status === 403;
         const transient = error.code === 'ECONNABORTED'
           || error.code === 'ECONNRESET'
           || error.code === 'ETIMEDOUT'
           || status === 429
           || status >= 500;
+        if (invalidKey) {
+          lastAuthError = error;
+          rejectedKeys += 1;
+          continue;
+        }
         if (status === 404 || transient) {
           if (transient) lastTransientError = error;
           continue;
@@ -256,6 +264,10 @@ async function fetchTeamArtwork(teamName) {
         log(`Team artwork lookup failed for ${teamName}: ${error.message}`);
         return { teamName, badgeUrl: null };
       }
+    }
+    if (rejectedKeys === keysToTry.length) {
+      log(`Team artwork lookup rejected all configured API keys for ${teamName}: ${lastAuthError?.message || 'HTTP 403/401'}`);
+      return { teamName, badgeUrl: null };
     }
   }
   if (lastTransientError) {
