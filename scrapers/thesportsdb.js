@@ -280,9 +280,9 @@ function normalizeWikipediaTeamName(name) {
   return String(name || '')
     .toLowerCase()
     .trim()
-    .replace(/\\b(?:a\\.?\\s*f\\.?\\s*c\\.?|f\\.?\\s*c\\.?|r\\.?\\s*f\\.?\\s*c\\.?|c\\.?\\s*f\\.?|s\\.?\\s*c\\.?)\\b/gi, ' ')
-    .replace(/[^a-z0-9\\s]/g, ' ')
-    .replace(/\\s+/g, ' ')
+    .replace(/\b(?:a\.?\s*f\.?\s*c\.?|f\.?\s*c\.?|r\.?\s*f\.?\s*c\.?|c\.?\s*f\.?|s\.?\s*c\.?)\b/gi, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -295,8 +295,8 @@ async function fetchWikipediaTeamBadge(teamName) {
   if (!expectedNames.size) return null;
 
   const normalizedInput = normalizeTeamName(teamName);
-  const likelyRugby = /\\brugby\\b/i.test(teamName)
-    || /\\brugby\\b/i.test(searchNames[0] || '')
+  const likelyRugby = /\brugby\b/i.test(teamName)
+    || /\brugby\b/i.test(searchNames[0] || '')
     || ['bristol bears', 'connacht', 'leinster', 'munster', 'pau', 'sale'].includes(normalizedInput);
   const searchTerms = likelyRugby
     ? ['rugby union club', 'rugby club', 'rugby team']
@@ -336,7 +336,7 @@ async function fetchWikipediaTeamBadge(teamName) {
         }
       });
       matches.sort((a, b) => {
-        const score = (title) => /\\b(?:a\\.?\\s*f\\.?\\s*c\\.?|f\\.?\\s*c\\.?|r\\.?\\s*f\\.?\\s*c\\.?|rugby)\\b/i.test(title) ? 1 : 0;
+        const score = (title) => /\b(?:a\.?\s*f\.?\s*c\.?|f\.?\s*c\.?|r\.?\s*f\.?\s*c\.?|rugby)\b/i.test(title) ? 1 : 0;
         return score(b.title) - score(a.title);
       });
 
