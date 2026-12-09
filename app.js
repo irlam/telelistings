@@ -43,6 +43,30 @@ if (!fs.existsSync(LOGS_DIR)) {
 const originalConsoleLog = console.log;
 const originalConsoleError = console.error;
 
+const UK_TIME_ZONE = 'Europe/London';
+
+function formatUkDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return 'N/A';
+  return date.toLocaleString('en-GB', {
+    timeZone: UK_TIME_ZONE,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).replace(',', '');
+}
+
+function localizeLogTimestamps(text) {
+  return String(text || '').replace(
+    /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g,
+    (timestamp) => formatUkDateTime(timestamp)
+  );
+}
+
 // Function to log to both console and file
 function serverLog(level, ...args) {
   const timestamp = new Date().toISOString();
@@ -529,9 +553,9 @@ app.get('/admin/settings', (req, res) => {
   const nextCleanup = [...cleanupQueue].sort((a, b) => Number(a.deleteAt) - Number(b.deleteAt))[0];
   const nextCleanupText = nextCleanup
     ? new Date(Number(nextCleanup.deleteAt)).toLocaleString('en-GB', {
-        timeZone: cfg.timezone || 'Europe/London',
+        timeZone: UK_TIME_ZONE,
         weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
-        hour: '2-digit', minute: '2-digit'
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
       })
     : 'Nothing currently queued';
 
@@ -775,7 +799,7 @@ app.get('/admin/logs', (req, res) => {
 
   const trimmed = content.trim();
   const lines = trimmed ? trimmed.split('\n') : [];
-  const last = lines.slice(-200).join('\n');
+  const last = localizeLogTimestamps(lines.slice(-200).join('\n'));
 
   const body = `
   <div class="card">
@@ -799,7 +823,7 @@ app.get('/admin/server-logs', (req, res) => {
     <h2>Server Logs</h2>
     <p class="muted">Showing last ${SERVER_LOG_BUFFER.length} log entries from server console output.</p>
     <p class="muted">These logs include application errors, deployment issues, and other server events.</p>
-    <pre>${escapeHtml(SERVER_LOG_BUFFER.join('\n'))}</pre>
+    <pre>${escapeHtml(localizeLogTimestamps(SERVER_LOG_BUFFER.join('\n')))}</pre>
   </div>
   <div class="card">
     <a href="/admin/logs" class="btn">View Autopost Logs</a>
@@ -2448,7 +2472,7 @@ app.get('/admin/results', (req, res) => {
   // Build scraper list
   const scraperList = scrapers.map(s => {
     const isSelected = s.scraperId === selectedScraper;
-    const timestamp = s.latestTimestamp ? new Date(s.latestTimestamp).toLocaleString() : 'N/A';
+    const timestamp = s.latestTimestamp ? formatUkDateTime(s.latestTimestamp) : 'N/A';
     return `
     <tr class="${isSelected ? 'selected' : ''}">
       <td><a href="/admin/results?scraperId=${encodeURIComponent(s.scraperId)}">${escapeHtml(s.scraperId)}</a></td>
@@ -2461,7 +2485,7 @@ app.get('/admin/results', (req, res) => {
   let resultsHtml = '';
   if (selectedResults && selectedResults.length > 0) {
     resultsHtml = selectedResults.map((r, idx) => {
-      const timestamp = new Date(r.timestamp).toLocaleString();
+      const timestamp = formatUkDateTime(r.timestamp);
       const fixtureCount = r.metadata?.fixtureCount || 0;
       const duration = r.metadata?.duration_ms ? `${r.metadata.duration_ms}ms` : 'N/A';
       const resultsJson = JSON.stringify(r.results, null, 2);
@@ -2558,7 +2582,7 @@ app.get('/admin/auto-test', async (req, res) => {
     // Find latest test result for this scraper
     const latestTest = autoTestResults.find(r => r.scraperId === s.id);
     const lastStatus = latestTest?.success ? '✅ Pass' : (latestTest ? '❌ Fail' : '○ Not tested');
-    const lastTime = latestTest?.timestamp ? new Date(latestTest.timestamp).toLocaleString() : 'Never';
+    const lastTime = latestTest?.timestamp ? formatUkDateTime(latestTest.timestamp) : 'Never';
     
     return `
     <div class="scraper-mini-card">
@@ -2670,7 +2694,7 @@ app.get('/admin/auto-test', async (req, res) => {
       <tbody>
         ${autoTestResults.slice(0, 20).map(r => `
           <tr>
-            <td>${new Date(r.timestamp).toLocaleString()}</td>
+            <td>${formatUkDateTime(r.timestamp)}</td>
             <td>${escapeHtml(r.scraperId)}</td>
             <td>${r.success ? '✅ Pass' : '❌ Fail'}</td>
             <td>${r.totalDurationMs || 0}ms</td>
