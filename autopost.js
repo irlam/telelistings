@@ -145,21 +145,16 @@ const TEAM_SEPARATOR_PATTERNS = [
 // ---------- logging helpers ----------
 
 function timestamp() {
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return (
-    now.getFullYear() +
-    '-' +
-    pad(now.getMonth() + 1) +
-    '-' +
-    pad(now.getDate()) +
-    ' ' +
-    pad(now.getHours()) +
-    ':' +
-    pad(now.getMinutes()) +
-    ':' +
-    pad(now.getSeconds())
-  );
+  return new Date().toLocaleString('en-GB', {
+    timeZone: 'Europe/London',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).replace(',', '');
 }
 
 function logLine(msg) {
@@ -731,24 +726,25 @@ function cleanupTempPoster(imagePath) {
  * Format a time in a given timezone.
  * @param {Date} date - The date to format
  * @param {string} timezone - IANA timezone string (e.g., 'Europe/London')
- * @returns {string} Formatted time string (e.g., "3:00pm")
+ * @returns {string} Formatted time string (e.g., "15:00")
  */
 function formatTimeInZone(date, timezone) {
   try {
     const options = {
-      hour: 'numeric',
+      hour: '2-digit',
       minute: '2-digit',
-      hour12: true,
-      timeZone: timezone
+      hourCycle: 'h23',
+      timeZone: timezone || 'Europe/London'
     };
-    return date.toLocaleTimeString('en-US', options).toLowerCase().replace(' ', '');
+    return date.toLocaleTimeString('en-GB', options);
   } catch (err) {
     // Fallback if timezone is invalid
-    return date.toLocaleTimeString('en-US', {
-      hour: 'numeric',
+    return date.toLocaleTimeString('en-GB', {
+      hour: '2-digit',
       minute: '2-digit',
-      hour12: true
-    }).toLowerCase().replace(' ', '');
+      hourCycle: 'h23',
+      timeZone: 'Europe/London'
+    });
   }
 }
 
@@ -774,7 +770,8 @@ function formatDateInZone(date, timezone) {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
-      year: 'numeric'
+      year: 'numeric',
+      timeZone: 'Europe/London'
     }).replace(',', '');
   }
 }
@@ -1052,7 +1049,7 @@ function splitTelegramText(text, limit = TELEGRAM_MESSAGE_LIMIT) {
 }
 
 function buildUkDailyDigest(fixtures, channel, cfg) {
-  const timezone = cfg.timezone || 'Europe/London';
+  const timezone = 'Europe/London';
   const byDate = new Map();
   for (const fixture of fixtures) {
     const date = fixture.start instanceof Date ? fixture.start : new Date(fixture.start);
