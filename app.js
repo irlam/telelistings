@@ -61,10 +61,15 @@ function formatUkDateTime(value) {
 }
 
 function localizeLogTimestamps(text) {
-  return String(text || '').replace(
-    /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g,
-    (timestamp) => formatUkDateTime(timestamp)
-  );
+  return String(text || '')
+    .replace(
+      /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g,
+      (timestamp) => formatUkDateTime(timestamp)
+    )
+    .replace(
+      /\b(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2}:\d{2})\b/g,
+      (_, year, month, day, time) => `${day}/${month}/${year} ${time}`
+    );
 }
 
 // Function to log to both console and file
