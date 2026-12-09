@@ -96,6 +96,8 @@ const TEAM_ARTWORK_ALIASES = new Map(Object.entries({
   'leinster': 'Leinster Rugby',
   'munster': 'Munster Rugby',
   'pau': 'Section Paloise',
+  'preston n e': 'Preston North End',
+  'preston ne': 'Preston North End',
   'sale': 'Sale Sharks'
 }));
 
